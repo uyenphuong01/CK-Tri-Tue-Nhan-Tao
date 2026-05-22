@@ -1,0 +1,685 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>VOICE CAR CONTROL</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Share+Tech+Mono&family=Barlow+Condensed:wght@300;400;600;700;900&display=swap" rel="stylesheet">
+<script src="https://cdn.socket.io/4.7.2/socket.io.min.js"></script>
+<style>
+  :root {
+    --bg:       #080c10;
+    --surface:  #0d1520;
+    --border:   #1a2a3a;
+    --accent:   #00ff88;
+    --red:      #ff3355;
+    --blue:     #00aaff;
+    --amber:    #ffaa00;
+    --purple:   #9966ff;
+    --text:     #c8dde8;
+    --dim:      #4a6070;
+    --mono:     'Share Tech Mono', monospace;
+    --sans:     'Barlow Condensed', sans-serif;
+  }
+
+  * { margin:0; padding:0; box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font-family: var(--sans);
+    min-height: 100vh;
+    display: flex;
+    flex-direction: column;
+    overflow-x: hidden;
+  }
+
+  /* ── Noise texture overlay ── */
+  body::before {
+    content: '';
+    position: fixed; inset: 0;
+    background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 256 256' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='noise'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='4' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23noise)' opacity='0.04'/%3E%3C/svg%3E");
+    pointer-events: none; z-index: 0; opacity: .5;
+  }
+
+  /* ── Header ── */
+  header {
+    position: relative; z-index: 10;
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 14px 20px;
+    border-bottom: 1px solid var(--border);
+    background: rgba(13,21,32,.95);
+    backdrop-filter: blur(10px);
+  }
+
+  .logo {
+    font-family: var(--sans);
+    font-weight: 900;
+    font-size: 1.3rem;
+    letter-spacing: .12em;
+    color: var(--accent);
+    text-transform: uppercase;
+  }
+  .logo span { color: var(--dim); font-weight: 300; }
+
+  .esp-badge {
+    display: flex; align-items: center; gap: 8px;
+    font-family: var(--mono); font-size: .7rem;
+    color: var(--dim);
+  }
+  .esp-dot {
+    width: 8px; height: 8px; border-radius: 50%;
+    background: var(--dim);
+    transition: background .4s, box-shadow .4s;
+  }
+  .esp-dot.on {
+    background: var(--accent);
+    box-shadow: 0 0 8px var(--accent);
+    animation: pulse-dot 2s infinite;
+  }
+  .esp-dot.off { background: var(--red); }
+  @keyframes pulse-dot {
+    0%,100% { opacity:1; } 50% { opacity:.4; }
+  }
+
+  /* ── Main ── */
+  main {
+    position: relative; z-index: 1;
+    flex: 1;
+    display: flex; flex-direction: column;
+    padding: 16px;
+    gap: 14px;
+    max-width: 520px;
+    margin: 0 auto;
+    width: 100%;
+  }
+
+  /* ── Status panel ── */
+  .status-panel {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    padding: 14px 16px;
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 10px;
+  }
+
+  .stat-item { display: flex; flex-direction: column; gap: 3px; }
+  .stat-label {
+    font-family: var(--mono); font-size: .62rem;
+    color: var(--dim); text-transform: uppercase; letter-spacing: .1em;
+  }
+  .stat-value {
+    font-family: var(--mono); font-size: .85rem;
+    color: var(--text);
+  }
+  .stat-value.accent { color: var(--accent); }
+  .stat-value.red    { color: var(--red); }
+  .stat-value.amber  { color: var(--amber); }
+  .stat-value.purple { color: var(--purple); }
+
+  /* ── Voice button ── */
+  .voice-section {
+    display: flex; flex-direction: column; align-items: center; gap: 16px;
+  }
+
+  .voice-btn {
+    position: relative;
+    width: 140px; height: 140px;
+    border-radius: 50%;
+    border: 2px solid var(--border);
+    background: var(--surface);
+    cursor: pointer;
+    display: flex; flex-direction: column;
+    align-items: center; justify-content: center; gap: 6px;
+    transition: all .2s;
+    -webkit-user-select: none; user-select: none;
+    touch-action: manipulation;
+    outline: none;
+  }
+
+  .voice-btn:active, .voice-btn.recording {
+    border-color: var(--accent);
+    box-shadow: 0 0 30px rgba(0,255,136,.25), inset 0 0 20px rgba(0,255,136,.05);
+    transform: scale(.97);
+  }
+
+  .voice-btn::before {
+    content: '';
+    position: absolute; inset: -8px;
+    border-radius: 50%;
+    border: 1px solid transparent;
+    transition: all .3s;
+  }
+  .voice-btn.recording::before {
+    border-color: rgba(0,255,136,.3);
+    animation: ring-expand 1s infinite;
+  }
+  @keyframes ring-expand {
+    0%   { inset:-8px;  opacity:1; }
+    100% { inset:-24px; opacity:0; }
+  }
+
+  .mic-icon { font-size: 2.8rem; line-height: 1; }
+  .btn-label {
+    font-family: var(--mono); font-size: .65rem;
+    color: var(--dim); text-transform: uppercase; letter-spacing: .1em;
+  }
+  .voice-btn.recording .btn-label { color: var(--accent); }
+
+  .hold-hint {
+    font-family: var(--mono); font-size: .68rem;
+    color: var(--dim); text-align: center;
+    line-height: 1.6;
+  }
+
+  /* ── Waveform ── */
+  .waveform-wrap {
+    width: 100%; height: 48px;
+    display: flex; align-items: center; justify-content: center; gap: 3px;
+  }
+  .wave-bar {
+    width: 4px; border-radius: 2px;
+    background: var(--dim);
+    height: 6px;
+    transition: height .1s;
+  }
+  .recording .wave-bar {
+    background: var(--accent);
+    animation: wave-anim .6s ease-in-out infinite alternate;
+  }
+  @keyframes wave-anim {
+    from { height: 4px; }
+    to   { height: 36px; }
+  }
+  .wave-bar:nth-child(2) { animation-delay:.08s; }
+  .wave-bar:nth-child(3) { animation-delay:.16s; }
+  .wave-bar:nth-child(4) { animation-delay:.24s; }
+  .wave-bar:nth-child(5) { animation-delay:.16s; }
+  .wave-bar:nth-child(6) { animation-delay:.08s; }
+  .wave-bar:nth-child(7) { animation-delay:0s; }
+
+  /* ── Result ── */
+  .result-box {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    padding: 14px 16px;
+    min-height: 90px;
+    display: flex; flex-direction: column; gap: 10px;
+    transition: border-color .3s;
+  }
+  .result-box.owner-yes { border-color: rgba(0,255,136,.4); }
+  .result-box.owner-no  { border-color: rgba(255,51,85,.4); }
+
+  .result-row { display: flex; align-items: center; gap: 10px; }
+  .result-tag {
+    font-family: var(--mono); font-size: .6rem;
+    text-transform: uppercase; letter-spacing: .1em;
+    color: var(--dim); min-width: 80px;
+  }
+  .result-val {
+    font-family: var(--sans); font-size: 1rem;
+    font-weight: 600; color: var(--text);
+    letter-spacing: .04em;
+  }
+
+  .command-display {
+    display: flex; align-items: center; gap: 12px;
+    padding: 10px 12px;
+    border-radius: 3px;
+    background: rgba(0,255,136,.07);
+    border-left: 3px solid var(--accent);
+  }
+  .cmd-icon { font-size: 1.8rem; line-height: 1; }
+  .cmd-text {
+    font-family: var(--sans); font-size: 1.4rem;
+    font-weight: 900; letter-spacing: .06em;
+    color: var(--accent); text-transform: uppercase;
+  }
+  .cmd-conf {
+    margin-left: auto;
+    font-family: var(--mono); font-size: .8rem;
+    color: var(--dim);
+  }
+
+  /* ── Proba bars ── */
+  .proba-grid {
+    display: flex; flex-direction: column; gap: 5px;
+  }
+  .proba-row {
+    display: flex; align-items: center; gap: 8px;
+    font-family: var(--mono); font-size: .65rem;
+  }
+  .proba-label { width: 36px; color: var(--dim); text-transform: uppercase; }
+  .proba-bar-wrap {
+    flex: 1; height: 4px;
+    background: var(--border); border-radius: 2px; overflow: hidden;
+  }
+  .proba-bar-fill {
+    height: 100%; border-radius: 2px;
+    background: var(--dim);
+    transition: width .4s cubic-bezier(.23,1,.32,1);
+  }
+  .proba-bar-fill.best { background: var(--accent); }
+  .proba-pct { width: 36px; text-align: right; color: var(--dim); }
+
+  /* ── Manual buttons ── */
+  .manual-section { display: flex; flex-direction: column; gap: 10px; }
+  .section-title {
+    font-family: var(--mono); font-size: .65rem;
+    color: var(--dim); text-transform: uppercase; letter-spacing: .12em;
+    display: flex; align-items: center; gap: 8px;
+  }
+  .section-title::after {
+    content: ''; flex: 1; height: 1px; background: var(--border);
+  }
+
+  .btn-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr 1fr;
+    grid-template-rows: auto auto auto;
+    gap: 8px;
+  }
+
+  .cmd-btn {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    padding: 14px 8px;
+    color: var(--text);
+    font-family: var(--sans);
+    font-weight: 700;
+    font-size: .85rem;
+    letter-spacing: .06em;
+    text-transform: uppercase;
+    cursor: pointer;
+    display: flex; flex-direction: column;
+    align-items: center; gap: 4px;
+    transition: all .15s;
+    touch-action: manipulation;
+  }
+  .cmd-btn:active {
+    transform: scale(.95);
+    border-color: var(--accent);
+    background: rgba(0,255,136,.07);
+  }
+  .cmd-btn .btn-icon { font-size: 1.4rem; }
+  .cmd-btn.go    { color: #00ff88; }
+  .cmd-btn.stop  { color: #ff3355; border-color: rgba(255,51,85,.3); }
+  .cmd-btn.left  { color: #00aaff; }
+  .cmd-btn.right { color: #00aaff; }
+  .cmd-btn.down  { color: #ffaa00; }
+  .cmd-btn.on    { color: #9966ff; border-color: rgba(153,102,255,.3); }
+
+  /* grid layout */
+  .cmd-btn[data-cmd="go"]    { grid-column: 2; grid-row: 1; }
+  .cmd-btn[data-cmd="left"]  { grid-column: 1; grid-row: 2; }
+  .cmd-btn[data-cmd="stop"]  { grid-column: 2; grid-row: 2; }
+  .cmd-btn[data-cmd="right"] { grid-column: 3; grid-row: 2; }
+  .cmd-btn[data-cmd="down"]  { grid-column: 2; grid-row: 3; }
+  .cmd-btn[data-cmd="on"]    { grid-column: 1; grid-row: 3; }
+
+  /* ── Log ── */
+  .log-section { display: flex; flex-direction: column; gap: 8px; }
+  .log-box {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    padding: 10px 12px;
+    font-family: var(--mono);
+    font-size: .68rem;
+    color: var(--dim);
+    max-height: 120px;
+    overflow-y: auto;
+    display: flex; flex-direction: column; gap: 3px;
+  }
+  .log-entry { display: flex; gap: 8px; }
+  .log-time  { color: var(--dim); opacity: .5; flex-shrink: 0; }
+  .log-msg   { color: var(--text); }
+  .log-msg.ok     { color: var(--accent); }
+  .log-msg.err    { color: var(--red); }
+  .log-msg.warn   { color: var(--amber); }
+  .log-msg.info   { color: var(--blue); }
+
+  /* ── Footer ── */
+  footer {
+    position: relative; z-index: 10;
+    padding: 10px 20px;
+    border-top: 1px solid var(--border);
+    font-family: var(--mono);
+    font-size: .6rem;
+    color: var(--dim);
+    display: flex; justify-content: space-between;
+    align-items: center;
+  }
+
+  /* ── Spinner ── */
+  .spinner {
+    display: none;
+    width: 16px; height: 16px;
+    border: 2px solid var(--border);
+    border-top-color: var(--accent);
+    border-radius: 50%;
+    animation: spin .7s linear infinite;
+  }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  .spinner.show { display: inline-block; }
+
+  /* ── Toast ── */
+  .toast {
+    position: fixed;
+    bottom: 70px; left: 50%; transform: translateX(-50%);
+    background: var(--surface);
+    border: 1px solid var(--accent);
+    color: var(--accent);
+    font-family: var(--mono);
+    font-size: .75rem;
+    padding: 8px 18px;
+    border-radius: 2px;
+    z-index: 100;
+    opacity: 0;
+    transition: opacity .25s;
+    pointer-events: none;
+    white-space: nowrap;
+  }
+  .toast.show { opacity: 1; }
+
+  /* scrollbar */
+  ::-webkit-scrollbar { width: 4px; }
+  ::-webkit-scrollbar-track { background: var(--bg); }
+  ::-webkit-scrollbar-thumb { background: var(--border); border-radius: 2px; }
+</style>
+</head>
+<body>
+
+<header>
+  <div class="logo">VOICE<span>CAR</span></div>
+  <div class="esp-badge">
+    <div class="esp-dot off" id="espDot"></div>
+    <span id="espLabel">ESP32 —</span>
+  </div>
+</header>
+
+<main>
+
+  <!-- Status -->
+  <div class="status-panel">
+    <div class="stat-item">
+      <span class="stat-label">Trạng thái</span>
+      <span class="stat-value" id="sysStatus">Sẵn sàng</span>
+    </div>
+    <div class="stat-item">
+      <span class="stat-label">LLR</span>
+      <span class="stat-value accent" id="llrVal">—</span>
+    </div>
+    <div class="stat-item">
+      <span class="stat-label">Chủ xe</span>
+      <span class="stat-value" id="ownerVal">—</span>
+    </div>
+    <div class="stat-item">
+      <span class="stat-label">Lệnh cuối</span>
+      <span class="stat-value accent" id="lastCmd">—</span>
+    </div>
+  </div>
+
+  <!-- Voice button -->
+  <div class="voice-section">
+    <div class="waveform-wrap" id="waveform">
+      <div class="wave-bar"></div><div class="wave-bar"></div>
+      <div class="wave-bar"></div><div class="wave-bar"></div>
+      <div class="wave-bar"></div><div class="wave-bar"></div>
+      <div class="wave-bar"></div>
+    </div>
+
+    <button class="voice-btn" id="voiceBtn"
+            ontouchstart="startRecord(event)" ontouchend="stopRecord(event)"
+            onmousedown="startRecord(event)" onmouseup="stopRecord(event)"
+            onmouseleave="stopRecord(event)">
+      <span class="mic-icon">🎙</span>
+      <span class="btn-label" id="btnLabel">GIỮ ĐỂ NÓI</span>
+    </button>
+
+    <div class="hold-hint">Giữ nút → nói lệnh → thả<br>go · stop · left · right · down · on</div>
+  </div>
+
+  <!-- Result -->
+  <div class="result-box" id="resultBox">
+    <div style="color:var(--dim); font-family:var(--mono); font-size:.7rem; text-align:center; padding:8px 0;">
+      Kết quả nhận dạng sẽ hiển thị ở đây
+    </div>
+  </div>
+
+  <!-- Manual buttons -->
+  <div class="manual-section">
+    <div class="section-title">Điều khiển thủ công</div>
+    <div class="btn-grid">
+      <button class="cmd-btn go"    data-cmd="go"    onclick="sendManual('go')">
+        <span class="btn-icon">↑</span>GO
+      </button>
+      <button class="cmd-btn left"  data-cmd="left"  onclick="sendManual('left')">
+        <span class="btn-icon">←</span>LEFT
+      </button>
+      <button class="cmd-btn stop"  data-cmd="stop"  onclick="sendManual('stop')">
+        <span class="btn-icon">■</span>STOP
+      </button>
+      <button class="cmd-btn right" data-cmd="right" onclick="sendManual('right')">
+        <span class="btn-icon">→</span>RIGHT
+      </button>
+      <button class="cmd-btn down"  data-cmd="down"  onclick="sendManual('down')">
+        <span class="btn-icon">↓</span>DOWN
+      </button>
+      <button class="cmd-btn on"    data-cmd="on"    onclick="sendManual('on')">
+        <span class="btn-icon">⏻</span>ON
+      </button>
+    </div>
+  </div>
+
+  <!-- Log -->
+  <div class="log-section">
+    <div class="section-title">Log <div class="spinner" id="spinner"></div></div>
+    <div class="log-box" id="logBox"></div>
+  </div>
+
+</main>
+
+<footer>
+  <span>GMM + SVM | WebSocket</span>
+  <span id="footerIp">{{ esp32_ip }}:8765</span>
+</footer>
+
+<div class="toast" id="toast"></div>
+
+<script>
+const socket = io();
+let mediaRec = null, audioChunks = [], isRecording = false;
+
+// ── SocketIO events ──────────────────────────
+socket.on("esp32_status", d => setEsp32(d.connected));
+socket.on("esp32_msg",    d => addLog(d.msg, "info"));
+socket.on("prediction",   d => showResult(d));
+socket.on("manual_cmd",   d => {
+  if (d.sent) addLog(`→ ${d.command.toUpperCase()} (thủ công)`, "ok");
+  else        addLog(`Gửi thất bại: ${d.command}`, "warn");
+});
+
+// ── ESP32 status ─────────────────────────────
+function setEsp32(on) {
+  document.getElementById("espDot").className = "esp-dot " + (on ? "on" : "off");
+  document.getElementById("espLabel").textContent = on ? "ESP32 ●" : "ESP32 ✕";
+}
+
+// ── Log ──────────────────────────────────────
+function addLog(msg, cls="") {
+  const box = document.getElementById("logBox");
+  const now = new Date().toLocaleTimeString("vi-VN", {hour12:false});
+  const e = document.createElement("div");
+  e.className = "log-entry";
+  e.innerHTML = `<span class="log-time">${now}</span><span class="log-msg ${cls}">${msg}</span>`;
+  box.prepend(e);
+  while (box.children.length > 40) box.lastChild.remove();
+}
+
+// ── Toast ─────────────────────────────────────
+function showToast(msg) {
+  const t = document.getElementById("toast");
+  t.textContent = msg; t.classList.add("show");
+  setTimeout(() => t.classList.remove("show"), 1800);
+}
+
+// ── Voice recording ───────────────────────────
+async function startRecord(e) {
+  e.preventDefault();
+  if (isRecording) return;
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    audioChunks = [];
+    mediaRec = new MediaRecorder(stream, { mimeType: MediaRecorder.isTypeSupported("audio/webm;codecs=opus")
+                                           ? "audio/webm;codecs=opus" : "audio/ogg" });
+    mediaRec.ondataavailable = ev => audioChunks.push(ev.data);
+    mediaRec.onstop = sendAudio;
+    mediaRec.start(100);
+    isRecording = true;
+
+    document.getElementById("voiceBtn").classList.add("recording");
+    document.getElementById("waveform").classList.add("recording");
+    document.getElementById("btnLabel").textContent = "กำลังฟัง...";
+    document.getElementById("sysStatus").textContent = "Đang ghi âm";
+    addLog("🎙 Bắt đầu ghi âm…", "info");
+  } catch(err) {
+    addLog("Không truy cập được mic: " + err.message, "err");
+    showToast("Cần cấp quyền microphone!");
+  }
+}
+
+function stopRecord(e) {
+  e.preventDefault();
+  if (!isRecording || !mediaRec) return;
+  isRecording = false;
+  mediaRec.stop();
+  mediaRec.stream.getTracks().forEach(t => t.stop());
+
+  document.getElementById("voiceBtn").classList.remove("recording");
+  document.getElementById("waveform").classList.remove("recording");
+  document.getElementById("btnLabel").textContent = "GIỮ ĐỂ NÓI";
+  document.getElementById("sysStatus").textContent = "Đang xử lý…";
+  document.getElementById("spinner").classList.add("show");
+}
+
+async function sendAudio() {
+  const blob = new Blob(audioChunks, { type: mediaRec.mimeType });
+  try {
+    const res = await fetch("/predict", {
+      method: "POST", body: blob,
+      headers: { "Content-Type": blob.type }
+    });
+    const data = await res.json();
+    showResult(data);
+  } catch(err) {
+    addLog("Lỗi gửi audio: " + err.message, "err");
+  } finally {
+    document.getElementById("spinner").classList.remove("show");
+    document.getElementById("sysStatus").textContent = "Sẵn sàng";
+  }
+}
+
+// ── Show result ───────────────────────────────
+const CMD_ICONS = {go:"↑",stop:"■",left:"←",right:"→",down:"↓",on:"⏻"};
+const CMD_COLORS = {go:"#00ff88",stop:"#ff3355",left:"#00aaff",right:"#00aaff",down:"#ffaa00",on:"#9966ff"};
+const CMD_VI = {go:"ĐI TỚI",stop:"DỪNG",left:"RẼ TRÁI",right:"RẼ PHẢI",down:"LÙI",on:"BẬT"};
+
+function showResult(d) {
+  const box = document.getElementById("resultBox");
+
+  if (d.error) {
+    box.className = "result-box";
+    box.innerHTML = `<div class="result-row"><span class="result-tag">Lỗi</span><span class="result-val" style="color:var(--red)">${d.error}</span></div>`;
+    addLog("⚠ " + d.error, "warn");
+    return;
+  }
+
+  document.getElementById("llrVal").textContent = d.llr != null ? d.llr.toFixed(2) : "—";
+
+  if (!d.is_owner) {
+    box.className = "result-box owner-no";
+    box.innerHTML = `
+      <div class="result-row">
+        <span class="result-tag">Chủ xe</span>
+        <span class="result-val" style="color:var(--red)">✕ Không phải chủ xe</span>
+      </div>
+      <div class="result-row">
+        <span class="result-tag">LLR</span>
+        <span class="result-val">${d.llr}</span>
+      </div>`;
+    document.getElementById("ownerVal").textContent = "✕ Từ chối";
+    document.getElementById("ownerVal").style.color = "var(--red)";
+    addLog(`✕ Không phải chủ xe (LLR=${d.llr})`, "err");
+    return;
+  }
+
+  document.getElementById("ownerVal").textContent = "✓ Xác nhận";
+  document.getElementById("ownerVal").style.color = "var(--accent)";
+
+  const cmd = d.command;
+  const color = CMD_COLORS[cmd] || "var(--accent)";
+  document.getElementById("lastCmd").textContent = cmd ? cmd.toUpperCase() : "—";
+
+  let probaHtml = "";
+  if (d.all_proba) {
+    const sorted = Object.entries(d.all_proba).sort((a,b) => b[1]-a[1]);
+    probaHtml = `<div class="proba-grid">` + sorted.map(([c,p]) => `
+      <div class="proba-row">
+        <span class="proba-label">${c}</span>
+        <div class="proba-bar-wrap">
+          <div class="proba-bar-fill ${c===cmd?'best':''}" style="width:${p}%;${c===cmd?'background:'+color:''}"></div>
+        </div>
+        <span class="proba-pct">${p}%</span>
+      </div>`).join('') + `</div>`;
+  }
+
+  box.className = "result-box owner-yes";
+  box.innerHTML = `
+    <div class="result-row">
+      <span class="result-tag">Chủ xe</span>
+      <span class="result-val" style="color:var(--accent)">✓ Xác nhận (LLR=${d.llr})</span>
+    </div>
+    ${cmd ? `
+    <div class="command-display" style="border-left-color:${color}">
+      <span class="cmd-icon">${CMD_ICONS[cmd]||"?"}</span>
+      <span class="cmd-text" style="color:${color}">${CMD_VI[cmd]||cmd}</span>
+      <span class="cmd-conf">${d.confidence}%</span>
+    </div>` : `<div class="result-row"><span class="result-val" style="color:var(--amber)">Độ tin cậy thấp</span></div>`}
+    ${probaHtml}`;
+
+  if (cmd) {
+    const sent = d.sent ? " → Đã gửi ESP32" : " → Chưa kết nối ESP32";
+    addLog(`✓ ${cmd.toUpperCase()} (${d.confidence}%)${sent}`, "ok");
+    showToast(`${CMD_ICONS[cmd]} ${cmd.toUpperCase()}`);
+  }
+}
+
+// ── Manual send ───────────────────────────────
+async function sendManual(cmd) {
+  try {
+    const r = await fetch(`/send/${cmd}`);
+    const d = await r.json();
+    if (d.sent) {
+      addLog(`→ ${cmd.toUpperCase()} (thủ công, đã gửi)`, "ok");
+      showToast(`${CMD_ICONS[cmd]} ${cmd.toUpperCase()}`);
+    } else {
+      addLog(`→ ${cmd.toUpperCase()} (thủ công, chưa kết nối)`, "warn");
+    }
+  } catch(err) {
+    addLog("Lỗi: " + err.message, "err");
+  }
+}
+
+// ── Init ─────────────────────────────────────
+fetch("/esp32/status").then(r=>r.json()).then(d => setEsp32(d.connected)).catch(()=>{});
+addLog("Hệ thống khởi động", "info");
+addLog("Model: GMM + SVM", "info");
+</script>
+</body>
+</html>
